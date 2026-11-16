@@ -287,24 +287,16 @@ Examples:
 `)
 }
 
-// setupLogFile creates the log directory (if needed) and opens the log file
-// for writing (overwriting existing content). It returns nil when the log file
-// path is empty (meaning the caller should keep logging to stderr/stdout).
-func setupLogFile(logPath string) (*os.File, error) {
+// setupLogFile creates the log directory (if needed) and opens a daily-rolling
+// log writer. Logs are written to logPath in append mode; when the day changes,
+// the previous day's content is gzip-compressed to logPath.<YYYY-MM-DD>.gz.
+// Returns nil when logPath is empty (caller should log to stderr/stdout only).
+func setupLogFile(logPath string) (io.WriteCloser, error) {
 	if logPath == "" {
 		return nil, nil
 	}
 
-	if err := config.EnsureLogDir(logPath); err != nil {
-		return nil, fmt.Errorf("create log directory: %w", err)
-	}
-
-	f, err := os.OpenFile(logPath, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return nil, fmt.Errorf("open log file: %w", err)
-	}
-
-	return f, nil
+	return newDailyRotateWriter(logPath)
 }
 
 // parseArgs parses the command-line arguments and returns the port, whether
