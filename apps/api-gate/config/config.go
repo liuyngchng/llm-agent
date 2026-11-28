@@ -4,7 +4,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,7 +19,7 @@ const DefaultPort = 16001
 
 // DefaultLogFile is the fallback log file path when none is configured.
 // Uses forward slashes which work on both Windows and Linux.
-const DefaultLogFile = "logs/api_adapter.log"
+const DefaultLogFile = "logs/api-gate.log"
 
 // SysConfig holds system-level configuration.
 type SysConfig struct {
@@ -34,16 +33,6 @@ type APIConfig struct {
 	LLMAPIURI    string `yaml:"llm_api_uri"`
 	LLMAPIKey    string `yaml:"llm_api_key"`
 	LLMModelName string `yaml:"llm_model_name"`
-}
-
-// EnsureLogDir creates the directory for the log file if it doesn't exist.
-// Uses filepath.Dir for cross-platform path handling.
-func EnsureLogDir(logPath string) error {
-	dir := filepath.Dir(logPath)
-	if dir == "." || dir == "" {
-		return nil
-	}
-	return os.MkdirAll(dir, 0755)
 }
 
 // Load reads and parses the YAML configuration file.
