@@ -326,31 +326,55 @@ func recoveryMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// rewritePath ensures the incoming path is prefixed with the upstream base
-// path exactly once.  If the incoming path already starts with the base path,
-// it is returned as-is; otherwise the base path is prepended.
+// rewritePath maps an incoming request path onto the upstream base path.
+//
+// The proxy exposes the standard OpenAI "/v1" interface: a leading "/v1" in the
+// incoming path is treated as the version prefix and stripped before the
+// upstream base path is applied. This lets the same proxy front both upstreams
+// that use a "/v1" base path and upstreams that serve paths without it.
 //
 // Examples with base="/v1":
 //
 //	"/v1/chat/completions" → "/v1/chat/completions"
 //	"/chat/completions"    → "/v1/chat/completions"
 //	"/"                    → "/v1/"
+//
+// Examples with base="":
+//
+//	"/v1/chat/completions" → "/chat/completions"
+//	"/chat/completions"    → "/chat/completions"
 func rewritePath(base, incoming string) string {
+	// Normalise incoming: ensure a leading slash, then strip a leading "/v1"
+	// version prefix so it is not forwarded to upstreams that don't expect it.
+	if !strings.HasPrefix(incoming, "/") {
+		incoming = "/" + incoming
+	}
+	incoming = stripV1Prefix(incoming)
+
 	if base == "" || base == "/" {
 		return incoming
 	}
-	// Normalise: both have a leading slash, base has no trailing slash.
+	// Normalise base: ensure a leading slash and no trailing slash.
 	if !strings.HasPrefix(base, "/") {
 		base = "/" + base
 	}
 	base = strings.TrimSuffix(base, "/")
-	if !strings.HasPrefix(incoming, "/") {
-		incoming = "/" + incoming
-	}
 	if strings.HasPrefix(incoming, base+"/") || incoming == base {
 		return incoming
 	}
 	return base + incoming
+}
+
+// stripV1Prefix removes a leading "/v1" version prefix from an OpenAI-style
+// path. "/v1" alone becomes "/"; non-"/v1" paths are returned unchanged.
+func stripV1Prefix(p string) string {
+	if p == "/v1" {
+		return "/"
+	}
+	if strings.HasPrefix(p, "/v1/") {
+		return p[len("/v1"):]
+	}
+	return p
 }
 
 // truncateStr truncates a string to maxLen characters for logging.
