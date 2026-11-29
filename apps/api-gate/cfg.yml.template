@@ -1,4 +1,4 @@
-# config.yaml — configuration file for api_adapter_go
+# config.yaml — configuration file for api-gate
 sys:
   name: LLM API Adapter (Go)
 
