@@ -10,6 +10,7 @@
 #   api-gate-linux-amd64        static ELF — run directly or via Docker
 #   api-gate-windows-amd64.exe  standalone .exe — copy to Windows and run
 #   api-gate:1.1                Docker image (ubuntu:24.04)
+#   api-gate.1.1.<timestamp>.tar.gz  exported Docker image archive
 #
 # To deploy the Docker container, use:  ./deploy/deploy.sh
 # =============================================================================
@@ -20,11 +21,15 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
 APP="api-gate"
-IMAGE="${APP}:1.1"
+VERSION="1.1"
+IMAGE="${APP}:${VERSION}"
 BIN_LINUX="api-gate-linux-amd64"
 BIN_WIN="api-gate-windows-amd64.exe"
 
 MODE="${1:-all}"
+
+# Docker image export file naming (api-gate.1.1.<timestamp>.tar / .tar.gz)
+TAR_BASENAME="${APP}.${VERSION}"
 
 # ---- Helper ----
 usage() {
@@ -87,10 +92,59 @@ do_binaries() {
 
 # ---- Step: Docker image ----
 do_docker() {
+    # 清理根目录历史导出产物（docker build 前，避免大 tar 进入 build context）。
+    # 只删根目录一层（-maxdepth 1），不影响 Dockerfile 需要的其他文件。
+    echo "=== [docker] 清理根目录历史导出产物 (*.tar / *.tar.gz) ==="
+    find . -maxdepth 1 -type f \( -name '*.tar' -o -name '*.tar.gz' \) -delete -print || true
+    echo ""
+
     echo "=== [docker] Building Docker image ==="
     docker build --rm -f Dockerfile . -t "${IMAGE}"
     echo "  Image: ${IMAGE}"
     docker images | grep "${IMAGE}" --color=always || true
+}
+
+# ---- Step: export Docker image to tar + tar.gz ----
+do_export() {
+    EXPORT_TS="$(date +%Y%m%d%H%M%S)"
+
+    local TAR_FILE="${TAR_BASENAME}.${EXPORT_TS}.tar"
+    local TAR_GZ_FILE="${TAR_FILE}.gz"
+
+    echo "=== [export] 清理历史 docker image 导出文件 ==="
+    # 删除历史保存的 tar.gz 与 tar（含旧 timestamp），避免残留
+    find . -maxdepth 1 -type f -name "${TAR_BASENAME}.*.tar.gz" -delete -print || true
+    find . -maxdepth 1 -type f -name "${TAR_BASENAME}.*.tar" -delete -print || true
+
+    echo ""
+    echo "=== [export] docker save ${IMAGE} -> ${TAR_FILE} ==="
+    docker save "${IMAGE}" -o "${TAR_FILE}"
+
+    echo "  Exported: ${TAR_FILE}"
+    ls -lh "${TAR_FILE}"
+
+    echo ""
+    echo "=== [export] 生成 tar.gz ==="
+    gzip -f "${TAR_FILE}"
+
+    echo "  Compressed: ${TAR_GZ_FILE}"
+    ls -lh "${TAR_GZ_FILE}"
+}
+
+# ---- Step: 打包部署配置（server 部署必需，不含 build.sh/Dockerfile） ----
+do_deploy_pkg() {
+    local DEPLOY_BASENAME="${APP}-deploy-config.${VERSION}"
+    local DEPLOY_FILE="${DEPLOY_BASENAME}.${EXPORT_TS}.tar.gz"
+
+    echo "=== [build-pkg] 清理历史部署包 (${APP}-deploy-config.*.tar.gz) ==="
+    find . -maxdepth 1 -type f -name "${APP}-deploy-config.*.tar.gz" -delete -print || true
+
+    echo "=== [build-pkg] tar -czf -> ${DEPLOY_FILE} ==="
+    tar -czf "${DEPLOY_FILE}" \
+        deploy/deploy.sh \
+        deploy/test.sh \
+        cfg.yml.template
+    ls -lh "${DEPLOY_FILE}"
 }
 
 # ---- Main ----
@@ -105,12 +159,16 @@ case "${MODE}" in
         do_clean
         do_binaries
         do_docker
+        do_export
+        do_deploy_pkg
         echo ""
         echo "============================================"
         echo "  Done."
         echo "    ELF    : ./${BIN_LINUX}"
         echo "    EXE    : ./${BIN_WIN}"
         echo "    Image  : ${IMAGE}"
+        echo "    Archive: ./${TAR_BASENAME}.<timestamp>.tar.gz"
+        echo "    部署包 : ./${APP}-deploy-config.${VERSION}.<timestamp>.tar.gz"
         echo "  Run './deploy/deploy.sh' to deploy."
         echo "============================================"
         ;;
