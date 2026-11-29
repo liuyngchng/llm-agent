@@ -17,10 +17,10 @@ Can share a single `cfg.yml` with `api_adapter_g` — both access the same upstr
 
 ```bash
 # Linux (amd64)
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o api_proxy_linux_amd64 .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o api-proxy-linux-amd64 .
 
 # Windows (amd64)
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o api_proxy_windows_amd64.exe .
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o api-proxy-windows-amd64.exe .
 
 # Or use the helper script
 ./build.sh
@@ -36,7 +36,7 @@ cp cfg.yml.template cfg.yml
 ### Run
 
 ```bash
-./api_proxy_linux_amd64
+./api-proxy-linux-amd64
 # Default port: 17001
 ```
 
@@ -51,7 +51,7 @@ go run . [port]
 Set `PROXY_CONFIG` to point to an alternative config file path:
 
 ```bash
-PROXY_CONFIG=/path/to/cfg.yml ./api_proxy_linux_amd64
+PROXY_CONFIG=/path/to/cfg.yml ./api-proxy-linux-amd64
 ```
 
 ## Usage
@@ -98,7 +98,7 @@ Start both together:
 
 ```bash
 ./api_adapter_linux_amd64 &
-./api_proxy_linux_amd64 &
+./api-proxy-linux-amd64 &
 ```
 
 ## Endpoints

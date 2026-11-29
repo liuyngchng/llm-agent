@@ -2,5 +2,5 @@
 logs/
 
 # Build artifacts
-api_proxy_linux_amd64
-api_proxy_windows_amd64.exe
+api-proxy-linux-amd64
+api-proxy-windows-amd64.exe
