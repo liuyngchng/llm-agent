@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -87,10 +88,28 @@ func Load() (*Config, error) {
 		cfg.Sys.LogFile = DefaultLogFile
 	}
 
-	// Trim trailing slash from URI
-	if cfg.API.LLMAPIURI[len(cfg.API.LLMAPIURI)-1] == '/' {
-		cfg.API.LLMAPIURI = cfg.API.LLMAPIURI[:len(cfg.API.LLMAPIURI)-1]
-	}
+	// Normalize the upstream base URL so downstream code can always build
+	// "<uri>/chat/completions" without worrying about the /v1 version segment.
+	// Both of these config forms are accepted and yield the same upstream path:
+	//
+	//	https://e.cnpc.com.cn/klzm-ai-proxy/v1
+	//	https://e.cnpc.com.cn/klzm-ai-proxy
+	//	  → https://e.cnpc.com.cn/klzm-ai-proxy/v1/chat/completions
+	cfg.API.LLMAPIURI = normalizeUpstreamURI(cfg.API.LLMAPIURI)
 
 	return cfg, nil
+}
+
+// normalizeUpstreamURI strips trailing slashes and appends "/v1" when the
+// configured upstream base URL does not already end with a "/v1" segment.
+// The result never has a trailing slash.
+func normalizeUpstreamURI(raw string) string {
+	s := strings.TrimRight(raw, "/")
+	if s == "" {
+		return raw
+	}
+	if strings.HasSuffix(s, "/v1") {
+		return s
+	}
+	return s + "/v1"
 }
