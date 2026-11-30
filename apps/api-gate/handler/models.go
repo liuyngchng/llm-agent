@@ -118,7 +118,7 @@ func Health(w http.ResponseWriter, r *http.Request, modelName, upstreamURI strin
 func Welcome(w http.ResponseWriter, r *http.Request, modelName, upstreamURI string) {
 	WriteJSON(w, http.StatusOK, map[string]interface{}{
 		"status":               200,
-		"msg":                  "LLM API Adapter - OpenAI to Anthropic API converter",
+		"msg":                  "LLM API gate",
 		"upstream_model":       modelName,
 		"upstream_uri":         upstreamURI,
 		"anthropic_api_version": converter.AnthropicVersion,

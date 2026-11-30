@@ -20,7 +20,7 @@ var FinishReasonMap = map[string]string{
 	"content_filter": "end_turn",
 }
 
-const AnthropicVersion = "2023-06-01"
+const AnthropicVersion = "2025-06-01"
 
 // ---------------------------------------------------------------------------
 // Anthropic → OpenAI: request conversion
