@@ -21,6 +21,10 @@ CONTAINER="${APP}"
 HOST_CFG_DIR="${PROJECT_DIR}"
 HOST_LOGS_DIR="${PROJECT_DIR}/logs"
 
+# 自定义 llm_net 子网（避开 Docker 默认 172.* 段；可用环境变量覆盖，如 LLM_NET_SUBNET=11.235.0.0/16）
+LLM_NET_SUBNET="${LLM_NET_SUBNET:-11.234.0.0/16}"
+LLM_NET_GATEWAY="${LLM_NET_GATEWAY:-11.234.0.1}"
+
 echo "============================================"
 echo "  ${APP} — Deploy"
 echo "  Project : ${PROJECT_DIR}"
@@ -53,7 +57,21 @@ docker stop  "${CONTAINER}" 2>/dev/null || true
 docker rm -f "${CONTAINER}" 2>/dev/null || true
 
 echo "=== [deploy] 创建 docker 网络 ==="
-docker network create llm_net 2>/dev/null || true
+if docker network inspect llm_net >/dev/null 2>&1; then
+    # 检查已有网桥 subnet 是否与期望一致，避免旧网桥（默认 172.x）被复用
+    current_subnet=$(docker network inspect llm_net --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null)
+    if [ "$current_subnet" != "$LLM_NET_SUBNET" ]; then
+        echo "错误：检测到 llm_net 网桥 subnet 为 $current_subnet，需要重建为 $LLM_NET_SUBNET"
+        echo "请先 docker rm -f 相关容器，然后 docker network rm llm_net，再重新部署"
+        exit 1
+    fi
+else
+    docker network create \
+      --driver bridge \
+      --subnet="$LLM_NET_SUBNET" \
+      --gateway="$LLM_NET_GATEWAY" \
+      llm_net
+fi
 
 echo "=== [deploy] 启动容器 ==="
 docker run -dit --name "${CONTAINER}" \
