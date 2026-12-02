@@ -142,6 +142,7 @@ do_deploy_pkg() {
     echo "=== [build-pkg] tar -czf -> ${DEPLOY_FILE} ==="
     tar -czf "${DEPLOY_FILE}" \
         deploy/deploy.sh \
+        deploy/deploy-host.sh \
         deploy/test.sh \
         cfg.yml.template
     ls -lh "${DEPLOY_FILE}"
