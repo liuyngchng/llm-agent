@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -93,10 +94,23 @@ func Load() (*Config, error) {
 		cfg.Sys.LogFile = DefaultProxyLogFile
 	}
 
-	// Trim trailing slash from URI
-	if len(cfg.API.LLMAPIURI) > 0 && cfg.API.LLMAPIURI[len(cfg.API.LLMAPIURI)-1] == '/' {
-		cfg.API.LLMAPIURI = cfg.API.LLMAPIURI[:len(cfg.API.LLMAPIURI)-1]
-	}
+	// Normalise the upstream base URL: trim trailing slashes and make sure the
+	// OpenAI "/v1" version prefix is present.
+	cfg.API.LLMAPIURI = normaliseBaseURL(cfg.API.LLMAPIURI)
 
 	return cfg, nil
+}
+
+// normaliseBaseURL trims trailing slashes and ensures the OpenAI "/v1" version
+// prefix is present in the URI. OpenAI-compatible APIs serve their endpoints
+// under /v1 (e.g. /v1/chat/completions), so if the configured URI omits it —
+// a bare host like https://api.deepseek.com or a gateway base path like
+// https://host/klzm-ai-proxy — "/v1" is appended automatically. A URI that
+// already ends in "/v1" is left unchanged.
+func normaliseBaseURL(uri string) string {
+	uri = strings.TrimRight(uri, "/")
+	if uri == "/v1" || strings.HasSuffix(uri, "/v1") {
+		return uri
+	}
+	return uri + "/v1"
 }

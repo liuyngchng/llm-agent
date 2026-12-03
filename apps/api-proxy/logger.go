@@ -21,7 +21,7 @@ import (
 //	2026/09/07 10:11:43.609571 i/w/test:10: [INFO] some message attr=value
 type abbrevHandler struct {
 	out   io.Writer
-	mu    sync.Mutex
+	mu    *sync.Mutex
 	root  string // module root directory, used to compute relative paths
 	attrs []slog.Attr
 	group string
@@ -35,6 +35,7 @@ func newLogger(w io.Writer) *slog.Logger {
 
 	return slog.New(&abbrevHandler{
 		out:  w,
+		mu:   &sync.Mutex{},
 		root: root,
 	})
 }
@@ -90,7 +91,11 @@ func (h *abbrevHandler) Handle(_ context.Context, r slog.Record) error {
 
 func (h *abbrevHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	newH := *h
-	newH.attrs = append(h.attrs, attrs...)
+	// Copy h.attrs to avoid sharing the underlying array with the parent
+	// handler when append reuses spare capacity.
+	newH.attrs = make([]slog.Attr, 0, len(h.attrs)+len(attrs))
+	newH.attrs = append(newH.attrs, h.attrs...)
+	newH.attrs = append(newH.attrs, attrs...)
 	return &newH
 }
 
