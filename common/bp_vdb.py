@@ -13,6 +13,8 @@ import threading
 import time
 import hashlib
 
+import portalocker
+
 from flask import (request, jsonify, Blueprint, render_template)
 from werkzeug.utils import secure_filename
 
@@ -404,10 +406,27 @@ def process_doc():
                     'start_time': time.time()
                 }
 
+        # 多 worker 部署下，多个进程的后台线程会同时扫描到同一待处理文件。
+        # 用每文件一把跨进程锁确保只有一个 worker 实际执行向量化，避免重复索引。
+        uid = file.get('uid')
+        vdb_id = file.get('vdb_id')
+        output_vdb_dir = f"{VDB_PREFIX}{uid}_{vdb_id}"
+        claim_lock_path = os.path.join(
+            os.path.dirname(os.path.abspath(output_vdb_dir)),
+            f".process_{file_id}.lock"
+        )
+        os.makedirs(os.path.dirname(claim_lock_path), exist_ok=True)
+
+        claim_lock = None
         try:
-            uid = file['uid']
-            vdb_id = file['vdb_id']
-            output_vdb_dir = f"{VDB_PREFIX}{uid}_{vdb_id}"
+            claim_lock = portalocker.Lock(claim_lock_path, mode="a", timeout=0)
+            claim_lock.acquire()
+        except portalocker.exceptions.LockException:
+            # 别的 worker 正在处理该文件，跳过
+            logger.info(f"task_{file_id}_claimed_by_other_worker_skipping")
+            continue
+
+        try:
             cur_file_path = os.path.join(UPLOAD_FOLDER, record_file_name)
             if not os.path.exists(cur_file_path):
                 logger.warning(f"file_have_been_deleted_from_disk, {cur_file_path}")
@@ -420,6 +439,12 @@ def process_doc():
             VdbMeta.update_vdb_file_process_info(file_id, info, 0)
             vdb_util.vector_file(file_id, str(cur_file_path), output_vdb_dir,
                  get_cfg()['api'], 300, 80, uid=uid)
+
+            # 索引完成后后台预热 BM25，避免下一个检索请求承担全量 jieba 分词的冷启动
+            try:
+                vdb_util.prewarm_bm25(output_vdb_dir)
+            except Exception as e:
+                logger.warning(f"bm25_prewarm_err, {output_vdb_dir}, {e}")
 
             # 清理完成的任务
             with task_lock:
@@ -434,6 +459,17 @@ def process_doc():
             with task_lock:
                 if file_id in active_tasks:
                     del active_tasks[file_id]
+        finally:
+            if claim_lock is not None:
+                try:
+                    claim_lock.release()
+                except Exception:
+                    logger.warning(f"claim_lock_release_err, {file_id}", exc_info=True)
+                try:
+                    if os.path.exists(claim_lock_path):
+                        os.remove(claim_lock_path)
+                except OSError:
+                    pass
 
 
 # 添加取消任务的函数

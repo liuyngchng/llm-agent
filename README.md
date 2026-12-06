@@ -29,6 +29,7 @@
 | 16 | apps/embedding      | HTTP/HTTPS | 17000 | 兼容 OpenAI 接口格式的文本嵌入模型服务       |
 | 17 | apps/portal         | HTTP/HTTPS | 443   | 所有应用的入口地址，提供用户登录、退出及APP导航 |
 | 18 | apps/llm_api_adapter | HTTP/HTTPS | 16001 | 将兼容 OpenAI 接口的 大语言模型API转换成兼容 Anthropic 的格式的 API |
+| 19 | apps/vdb_api | HTTP/HTTPS | 19014 | 向量混合检索对外 API（dense 向量 + BM25 + RRF + 可选 rerank） |
 
 # 2. 开发环境配置
 
@@ -124,7 +125,8 @@ pip install -r ./apps/chat2db/requirements.txt
 │   ├── mcp_client
 │   ├── mcp_server
 │   ├── paper_review
-│   └── portal
+│   ├── portal
+│   └── vdb_api
 ├── common
 │   ├── build
 │   ├── cert
@@ -229,6 +231,19 @@ PYTHONPATH=./:${PYTHONPATH}  ./apps/llm/app.py
 ```sh
 cd llm_agent
 PYTHONPATH=./:${PYTHONPATH}  ./apps/docx/app.py
+```
+
+（5）vdb_api
+
+向量混合检索对外 API（dense 向量 + BM25 + RRF + 可选 rerank），供其他系统通过 HTTP 调用。配置与接口说明详见 `apps/vdb_api/README.md`。
+
+```sh
+cd llm_agent
+cp ./apps/vdb_api/cfg.yml.template ./apps/vdb_api/cfg.yml
+# 修改 cfg.yml 中的 embedding / rerank / auth.api_keys / vdb.kbs
+vi ./apps/vdb_api/cfg.yml
+# 启动（FastAPI 应用，默认端口 19000）
+PYTHONPATH=./:${PYTHONPATH}  python ./apps/vdb_api/app.py
 ```
 
 应用 docx 和 chat 中涉及到知识库，文本的向量化过程中会涉及到 `NLTK` 本地数据的配置，详见

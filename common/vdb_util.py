@@ -16,6 +16,8 @@ import httpx
 import chromadb
 import logging.config
 import numpy as np
+import portalocker
+from collections import OrderedDict
 from typing import Any, Optional
 from langchain_community.document_loaders import (
     TextLoader, UnstructuredPDFLoader, UnstructuredWordDocumentLoader
@@ -42,6 +44,73 @@ else:
     from common.const import LOG_FORMATTER
     logging.basicConfig(level=logging.INFO,format= LOG_FORMATTER, force=True)
 logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# 客户端缓存（P0 优化：复用 Chroma/HTTP 客户端，避免每次请求重建）
+# ============================================================
+
+# 按 (embedding_api_uri, embedding_model_name) 复用 httpx 客户端。
+# 键为 (base_url, model_name)；值为 {"client": httpx.Client, "created": float}。
+_http_client_cache = OrderedDict()
+_http_client_cache_lock = threading.Lock()
+_HTTP_CLIENT_CACHE_MAX = 64  # 配置不同的 embedding 端点数量通常很少，此上限足够防御泄漏
+
+# 按 (vector_db_dir, embedding_api_uri, embedding_model_name) 复用 Chroma 客户端与 collection。
+# collection 会持有 embedding_function 引用，因此键中必须包含 embedding 端点信息，否则换模型后拿到旧维度。
+_chroma_client_cache = OrderedDict()
+_chroma_client_cache_lock = threading.Lock()
+_CHROMA_CLIENT_CACHE_MAX = 128
+
+# 复用已加载的 collection（键同上）。collection 是查询的真正入口，缓存它可避免重复打开/加载 HNSW 段。
+_collection_cache = OrderedDict()
+_collection_cache_lock = threading.Lock()
+_COLLECTION_CACHE_MAX = 128
+
+# 确保 httpx 客户端在进程退出时关闭（Python 3.9+）
+import atexit as _atexit
+
+
+def _cleanup_http_clients():
+    with _http_client_cache_lock:
+        clients = list(_http_client_cache.values())
+        _http_client_cache.clear()
+    for entry in clients:
+        try:
+            entry["client"].close()
+        except Exception:
+            pass
+
+
+_atexit.register(_cleanup_http_clients)
+
+
+def get_http_client(base_url: str, model_name: str, timeout: float = 30.0) -> httpx.Client:
+    """获取（并缓存）针对某个 embedding 端点的 httpx 客户端"""
+    key = (base_url, model_name)
+    with _http_client_cache_lock:
+        entry = _http_client_cache.get(key)
+        if entry is not None:
+            # 命中：移到队尾（近似 LRU）
+            _http_client_cache.move_to_end(key)
+            return entry["client"]
+
+        client = httpx.Client(
+            verify=False,
+            timeout=httpx.Timeout(timeout),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+        )
+        _http_client_cache[key] = {"client": client, "created": time.time()}
+
+        # 淘汰最久未使用的客户端
+        while len(_http_client_cache) > _HTTP_CLIENT_CACHE_MAX:
+            _, evicted = _http_client_cache.popitem(last=False)
+            try:
+                evicted["client"].close()
+            except Exception:
+                pass
+
+        return client
 
 
 class RemoteChromaEmbedder(EmbeddingFunction):
@@ -171,6 +240,54 @@ def get_chroma_client(vector_db_abs_path: str):
         settings=chromadb.Settings(anonymized_telemetry=False)
     )
 
+
+def vdb_write_lock(vector_db_dir: str, timeout: float = 0):
+    """
+    跨进程写锁（P2 优化：多进程 `-w N` 部署下，串行化对同一知识库的写入）。
+
+    嵌入式 Chroma 的 SQLite 在并发 upsert/delete 时会抛出 SQLite 锁竞争，
+    多 worker 时不同进程写入需通过文件锁串行化。读取无需此锁。
+
+    用法：
+        with vdb_write_lock(vdb_dir, timeout=600):
+            ... upsert / delete ...
+
+    :param timeout: 获取锁的超时（秒）。0 表示非阻塞（拿不到立即抛 LockException）；
+                    索引等长任务建议给较大值（如 600），delete 等短操作可给 30。
+    基于 portalocker（已在 requirements.txt 中，跨平台：Linux/macOS/Windows 均可用）。
+    锁文件放在知识库目录内（.vdb_write.lock），不污染 Chroma 数据。
+    """
+    os.makedirs(vector_db_dir, exist_ok=True)
+    lock_path = os.path.join(vector_db_dir, ".vdb_write.lock")
+    return portalocker.Lock(lock_path, mode="a", timeout=timeout)
+
+
+def get_cached_chroma_client(vector_db_abs_path: str, llm_cfg: dict) -> chromadb.PersistentClient:
+    """获取（并缓存）Chroma 客户端。
+
+    Chroma 的 PersistentClient 内部是惰性的（真正的 HNSW 加载发生在取 collection 时），
+    缓存客户端本身避免重复的 SQLite 打开与遥测/配置初始化开销。
+    缓存键包含 embedding 端点信息，避免换模型后复用旧配置。
+    """
+    key = (
+        os.path.abspath(vector_db_abs_path),
+        llm_cfg.get("embedding_api_uri", ""),
+        llm_cfg.get("embedding_model_name", ""),
+    )
+    with _chroma_client_cache_lock:
+        entry = _chroma_client_cache.get(key)
+        if entry is not None:
+            _chroma_client_cache.move_to_end(key)
+            return entry["client"]
+
+        client = get_chroma_client(vector_db_abs_path)
+        _chroma_client_cache[key] = {"client": client, "created": time.time()}
+
+        while len(_chroma_client_cache) > _CHROMA_CLIENT_CACHE_MAX:
+            _chroma_client_cache.popitem(last=False)
+
+        return client
+
 def process_doc(file_id: int, documents: list[Document], vector_db: str,
                 llm_cfg: dict, chunk_size=300, chunk_overlap=80, batch_size=10,
                 separators=None, max_workers=4, uid: int = None) -> None:
@@ -184,6 +301,7 @@ def process_doc(file_id: int, documents: list[Document], vector_db: str,
         separators = ['。', '！', '？', '；', '...', '、', '，']
     pbar = None
     lock = threading.Lock()
+    write_lock = None
     try:
         doc_sources = [doc.metadata['source'] for doc in documents]
         logger.info(f"load_documents_size, {len(documents)}:\n" + "\n".join(f"- {src}" for src in doc_sources))
@@ -221,7 +339,7 @@ def process_doc(file_id: int, documents: list[Document], vector_db: str,
             llm_cfg['embedding_model_name'],
             max_input_length=llm_cfg.get('embedding_max_input_length', MAX_EMBEDDING_TXT_LENGTH)
         )
-        collection = get_chroma_client(vector_db).get_or_create_collection(
+        collection = get_cached_chroma_client(vector_db, llm_cfg).get_or_create_collection(
             name="knowledge_base",
             embedding_function=embed_model,
             metadata={"hnsw:space": "cosine"}  # 使用余弦相似度
@@ -284,6 +402,14 @@ def process_doc(file_id: int, documents: list[Document], vector_db: str,
 
         # 在提交任务和等待完成之间
         err_info =""
+
+        # 获取跨进程写锁（多 worker 部署下串行化对同一知识库的写入）
+        # 索引期间持锁，避免与其它进程的 upsert/delete 在 SQLite 上竞争。
+        # 锁对象需手动 acquire/release 以便在 finally 中安全释放。
+        write_lock = vdb_write_lock(vector_db, timeout=600)
+        write_lock.acquire()
+        logger.info(f"vdb_write_lock_acquired, {vector_db}")
+
         with tqdm(total=total_chunks, desc=source_desc, unit="chunk") as pbar:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = []
@@ -319,11 +445,16 @@ def process_doc(file_id: int, documents: list[Document], vector_db: str,
                         with lock:
                             VdbMeta.update_vdb_file_process_info(file_id, info)
                             logger.error(info)
+
         process_info = f"已完成文档处理， 共处理 {total_chunks} 个文本块"
         if err_info:
             process_info += f", {err_info}"
         logger.info(f"{uid}, 向量数据库构建完成，保存到 {vector_db}")
         VdbMeta.update_vdb_file_process_info(file_id, process_info, 100)
+
+        # 数据已变更，主动使 BM25 与 collection 缓存失效（下次检索时重建/重载）
+        invalidate_bm25(vector_db)
+        invalidate_collection(vector_db)
     except Exception as e:
         info = f"{uid}, 处理文档时发生错误: {str(e)}"
         safe_info = info.replace("'", "''")
@@ -331,17 +462,23 @@ def process_doc(file_id: int, documents: list[Document], vector_db: str,
         logger.error(info, exc_info=True)
         raise
     finally:
+        if write_lock is not None:
+            try:
+                write_lock.release()
+                logger.info(f"vdb_write_lock_released, {vector_db}")
+            except Exception:
+                logger.warning(f"vdb_write_lock_release_err, {vector_db}", exc_info=True)
         if pbar and not pbar.disable:
             pbar.close()
 
 def build_client(llm_cfg: dict) -> OpenAI:
-    """创建OpenAI兼容客户端"""
+    """创建OpenAI兼容客户端（复用缓存的 httpx 客户端）"""
     return OpenAI(
         base_url=llm_cfg['embedding_api_uri'],
         api_key=llm_cfg['embedding_api_key'],
-        http_client=httpx.Client(
-            verify=False,
-            timeout=httpx.Timeout(30.0)
+        http_client=get_http_client(
+            llm_cfg['embedding_api_uri'],
+            llm_cfg.get('embedding_model_name', ''),
         ),
     )
 
@@ -423,7 +560,12 @@ def del_doc(file_path: str, vector_db: str) -> bool:
     """
     # 获取绝对路径用于匹配
     abs_path = os.path.abspath(file_path)
+    write_lock = None
     try:
+        # 跨进程写锁：串行化对同一知识库的删除写入
+        write_lock = vdb_write_lock(vector_db, timeout=30)
+        write_lock.acquire()
+
         collection = get_chroma_client(vector_db).get_collection("knowledge_base")
         # 先查询匹配文档
         results = collection.get(where={"source": abs_path})
@@ -433,11 +575,22 @@ def del_doc(file_path: str, vector_db: str) -> bool:
             return False
         # 删除所有匹配项
         collection.delete(ids=results['ids'])
+        invalidate_bm25(vector_db)
+        invalidate_collection(vector_db)
         logger.info(f"deleted_chunks_for_document, {abs_path}, collection_size {len(results['ids'])}")
         return True
+    except portalocker.exceptions.LockException as e:
+        logger.warning(f"delete_doc_lock_busy: {abs_path}, {e}")
+        return False
     except Exception as e:
         logger.error(f"delete_doc_err: {str(e)}, {abs_path}", exc_info=True)
         return False
+    finally:
+        if write_lock is not None:
+            try:
+                write_lock.release()
+            except Exception:
+                logger.warning(f"delete_doc_lock_release_err, {abs_path}", exc_info=True)
 
 def update_doc(task_id: int, thread_lock, task_progress: dict, prev_file_path: str, cur_file_path: str,
                vector_db: str, llm_cfg: dict) -> None:
@@ -452,11 +605,41 @@ def update_doc(task_id: int, thread_lock, task_progress: dict, prev_file_path: s
     vector_file(task_id, cur_file_path, vector_db, llm_cfg)
 
 
+def _collection_cache_key(vector_db: str, llm_cfg: dict) -> tuple:
+    return (
+        os.path.abspath(vector_db),
+        llm_cfg.get("embedding_api_uri", ""),
+        llm_cfg.get("embedding_model_name", ""),
+    )
+
+
+def invalidate_collection(vector_db: str):
+    """主动使某个知识库的 collection 缓存失效。
+
+    Chroma 嵌入式客户端在 upsert/delete 后，读路径缓存的历史 collection 可能仍指向旧 HNSW 段，
+    因此在写入后调用本函数，确保下次检索重新 get_collection 拿到最新数据。
+    """
+    abs_path = os.path.abspath(vector_db)
+    with _collection_cache_lock:
+        stale_keys = [k for k in _collection_cache if k[0] == abs_path]
+        for k in stale_keys:
+            del _collection_cache[k]
+        if stale_keys:
+            logger.info(f"collection_cache_invalidated, {abs_path}, entries={len(stale_keys)}")
+
+
 def load_vdb(vector_db: str, llm_cfg: dict) -> Optional[chromadb.Collection]:
-    """加载Chroma矢量数据库集合"""
+    """加载Chroma矢量数据库集合（带 collection 缓存，复用已打开的 collection）"""
     if not os.path.exists(vector_db):
         logger.info(f"vector_db_dir_not_exists_return_none, {vector_db}")
         return None
+
+    cache_key = _collection_cache_key(vector_db, llm_cfg)
+    with _collection_cache_lock:
+        entry = _collection_cache.get(cache_key)
+        if entry is not None:
+            _collection_cache.move_to_end(cache_key)
+            return entry
 
     try:
         openai_client = build_client(llm_cfg)
@@ -466,12 +649,35 @@ def load_vdb(vector_db: str, llm_cfg: dict) -> Optional[chromadb.Collection]:
             max_input_length=llm_cfg.get('embedding_max_input_length', MAX_EMBEDDING_TXT_LENGTH)
         )
 
-        return get_chroma_client(vector_db).get_collection(
+        collection = get_cached_chroma_client(vector_db, llm_cfg).get_collection(
             name="knowledge_base",
             embedding_function=embed_model
         )
+
+        with _collection_cache_lock:
+            _collection_cache[cache_key] = collection
+            _collection_cache.move_to_end(cache_key)
+            while len(_collection_cache) > _COLLECTION_CACHE_MAX:
+                _collection_cache.popitem(last=False)
+
+        return collection
     except Exception as e:
         logger.error(f"加载向量数据库失败: {str(e)}", exc_info=True)
+        return None
+
+
+def _query_embedding(query: str, llm_cfg: dict) -> Optional[list]:
+    """获取查询文本的 embedding 向量"""
+    try:
+        openai_client = build_client(llm_cfg)
+        embedder = RemoteChromaEmbedder(
+            openai_client,
+            llm_cfg['embedding_model_name'],
+            max_input_length=llm_cfg.get('embedding_max_input_length', MAX_EMBEDDING_TXT_LENGTH)
+        )
+        return embedder([query])[0]
+    except Exception as e:
+        logger.error(f"获取查询向量失败: {str(e)}", exc_info=True)
         return None
 
 
@@ -485,13 +691,9 @@ def search(query: str, score_threshold: float, vector_db: str,llm_cfg: dict, top
         return []
 
     # 使用远程embedding获取查询向量
-    openai_client = build_client(llm_cfg)
-    embedder = RemoteChromaEmbedder(
-        openai_client,
-        llm_cfg['embedding_model_name'],
-        max_input_length=llm_cfg.get('embedding_max_input_length', MAX_EMBEDDING_TXT_LENGTH)
-    )
-    query_embedding = embedder([query])[0]
+    query_embedding = _query_embedding(query, llm_cfg)
+    if query_embedding is None:
+        return []
 
     # 执行查询
     results: QueryResult = collection.query(
@@ -565,9 +767,13 @@ def search1(query: str, score_threshold: float, vector_db: str,llm_cfg: dict, to
 # BM25 关键词检索 + 混合检索（RRF）
 # ============================================================
 
-# BM25 索引缓存: {vector_db_dir: {"index": BM25Okapi, "documents": [...], "mtime": float}}
-_bm25_cache = {}
+# BM25 索引缓存: {vector_db_dir: {"index": BM25Okapi, "documents": [...], "source_map": {...}}}
+# 使用 OrderedDict + 容量上限实现近似 LRU（P1 优化：防止多知识库内存无上限增长）。
+# 失效由写入路径显式调用 invalidate_bm25() 完成，不用 mtime（打开 Chroma 会使 mtime 变化导致自失效）。
+_bm25_cache = OrderedDict()
 _bm25_cache_lock = threading.Lock()
+_BM25_CACHE_MAX = 16          # 最多常驻 16 个知识库的 BM25 索引
+_BM25_CACHE_MAX_DOCS = 500_000  # 单库超过此 chunk 数时不缓存（避免超大库占用内存）
 
 # RRF 常数
 RRF_K = 60
@@ -586,73 +792,132 @@ def _tokenize(text: str) -> list[str]:
     return [t.strip() for t in tokens if t.strip()]
 
 
+def get_bm25_cache_info() -> dict:
+    """返回 BM25 缓存统计信息（用于监控）"""
+    with _bm25_cache_lock:
+        return {
+            "entries": len(_bm25_cache),
+            "max": _BM25_CACHE_MAX,
+            "keys": list(_bm25_cache.keys()),
+        }
+
+
 def _get_or_build_bm25(vector_db_dir: str) -> tuple:
     """
-    获取或构建 BM25 索引（带缓存，按 chroma.sqlite3 mtime 自动失效）
-    Returns: (BM25Okapi | None, list[str])  — 索引和原始文档列表
+    获取或构建 BM25 索引（带 LRU 缓存）。
+
+    失效策略：依赖写入路径显式调用 `invalidate_bm25()`（见 process_doc / del_doc），
+    不再用 chroma.sqlite3 的 mtime 判定 —— 打开 Chroma 客户端本身会触发迁移/WAL
+    落盘，导致 mtime 每次读都变化，造成缓存自失效。
+
+    Returns: (BM25Okapi | None, list[str], dict)  — 索引、原始文档列表、id->source 映射
     """
     import os as _os
     chroma_db_path = _os.path.join(vector_db_dir, "chroma.sqlite3")
     if not _os.path.exists(chroma_db_path):
         logger.info(f"bm25_no_chroma_db, {vector_db_dir}")
-        return None, []
+        return None, [], {}
 
-    mtime = _os.path.getmtime(chroma_db_path)
+    # 统一用绝对路径作为缓存键，与 invalidate_bm25 保持一致
+    cache_key = _os.path.abspath(vector_db_dir)
 
     with _bm25_cache_lock:
-        if vector_db_dir in _bm25_cache and _bm25_cache[vector_db_dir]["mtime"] == mtime:
+        if cache_key in _bm25_cache:
+            entry = _bm25_cache[cache_key]
+            _bm25_cache.move_to_end(cache_key)
             logger.debug(f"bm25_cache_hit, {vector_db_dir}")
-            return _bm25_cache[vector_db_dir]["index"], _bm25_cache[vector_db_dir]["documents"]
+            return entry["index"], entry["documents"], entry["source_map"]
 
     logger.info(f"bm25_building_index, {vector_db_dir}")
     try:
         collection = get_chroma_client(vector_db_dir).get_collection("knowledge_base")
-        results = collection.get(include=["documents"])
+        results = collection.get(include=["documents", "metadatas"])
         documents = results.get("documents", []) or []
+        metadatas = results.get("metadatas", []) or []
     except Exception as e:
         logger.warning(f"bm25_load_chroma_err, {vector_db_dir}, {e}")
-        return None, []
+        return None, [], {}
 
     if not documents:
         logger.info(f"bm25_empty_collection, {vector_db_dir}")
         with _bm25_cache_lock:
-            _bm25_cache[vector_db_dir] = {"index": None, "documents": [], "mtime": mtime}
-        return None, []
+            _bm25_cache[cache_key] = {
+                "index": None, "documents": [], "source_map": {},
+            }
+            _bm25_cache.move_to_end(cache_key)
+            _trim_bm25_cache_locked()
+        return None, [], {}
 
     try:
         from rank_bm25 import BM25Okapi
     except ImportError:
         logger.warning("bm25_not_installed, fallback to empty")
-        return None, documents
+        return None, documents, {}
+
+    # 构建 id -> source 映射，用于按 source 过滤
+    ids = results.get("ids", []) or []
+    source_map = {}
+    for i, doc_id in enumerate(ids):
+        meta = metadatas[i] if i < len(metadatas) else None
+        if meta:
+            source_map[i] = meta.get("source")
+        else:
+            source_map[i] = None
 
     tokenized = [_tokenize(doc) for doc in documents]
     index = BM25Okapi(tokenized)
 
+    # 超大库不缓存（构建一次已花费大量内存，常驻会挤爆），仅当次使用
+    if len(documents) > _BM25_CACHE_MAX_DOCS:
+        logger.warning(
+            f"bm25_index_too_large_to_cache, {vector_db_dir}, docs={len(documents)}, "
+            f"max={_BM25_CACHE_MAX_DOCS}"
+        )
+        return index, documents, source_map
+
     with _bm25_cache_lock:
-        _bm25_cache[vector_db_dir] = {"index": index, "documents": documents, "mtime": mtime}
+        _bm25_cache[cache_key] = {
+            "index": index, "documents": documents, "source_map": source_map,
+        }
+        _bm25_cache.move_to_end(cache_key)
+        _trim_bm25_cache_locked()
 
     logger.info(f"bm25_index_built, {vector_db_dir}, docs={len(documents)}")
-    return index, documents
+    return index, documents, source_map
 
 
-def _keyword_search(query: str, vector_db_dir: str, top_k: int = 3) -> list[dict]:
-    """BM25 关键词检索"""
-    index, documents = _get_or_build_bm25(vector_db_dir)
-    if not index or not documents:
-        return []
+def _trim_bm25_cache_locked():
+    """淘汰最久未使用的 BM25 缓存条目（调用方需已持有 _bm25_cache_lock）"""
+    while len(_bm25_cache) > _BM25_CACHE_MAX:
+        key, _ = _bm25_cache.popitem(last=False)
+        logger.info(f"bm25_cache_evicted, {key}")
 
-    tokenized_query = _tokenize(query)
+
+def _bm25_score_docs(index, tokenized_query: list[str], allowed_indices: Optional[set] = None,
+                     top_k: int = 3) -> list[tuple]:
+    """对指定（可选）索引子集打分，返回 [(idx, score), ...]，按分数降序取 top_k"""
     try:
         scores = index.get_scores(tokenized_query)
     except Exception as e:
         logger.warning(f"bm25_score_err, {e}")
         return []
 
-    # 取 top_k，只保留 score > 0 的结果
-    ranked = sorted(
-        [(i, s) for i, s in enumerate(scores) if s > 0],
-        key=lambda x: x[1], reverse=True
-    )[:top_k]
+    if allowed_indices is not None:
+        candidates = [(i, scores[i]) for i in allowed_indices if i < len(scores) and scores[i] > 0]
+    else:
+        candidates = [(i, s) for i, s in enumerate(scores) if s > 0]
+
+    return sorted(candidates, key=lambda x: x[1], reverse=True)[:top_k]
+
+
+def _keyword_search(query: str, vector_db_dir: str, top_k: int = 3) -> list[dict]:
+    """BM25 关键词检索"""
+    index, documents, _ = _get_or_build_bm25(vector_db_dir)
+    if not index or not documents:
+        return []
+
+    tokenized_query = _tokenize(query)
+    ranked = _bm25_score_docs(index, tokenized_query, top_k=top_k)
 
     results = []
     for idx, score in ranked:
@@ -665,6 +930,58 @@ def _keyword_search(query: str, vector_db_dir: str, top_k: int = 3) -> list[dict
             "source": "keyword"
         })
     return results
+
+
+def _keyword_search_by_source(query: str, vector_db_dir: str, source: str, top_k: int = 3) -> list[dict]:
+    """BM25 关键词检索，限定在某个 source（文档）内（P1 优化：避免全库打分）。
+
+    注意：`source` 需与索引时写入元数据的 `source` 完全一致（当前为文件绝对路径）。
+    """
+    index, documents, source_map = _get_or_build_bm25(vector_db_dir)
+    if not index or not documents:
+        return []
+
+    # 找到该 source 对应的所有 chunk 下标
+    allowed = {i for i, src in source_map.items() if src == source}
+    if not allowed:
+        return []
+
+    tokenized_query = _tokenize(query)
+    ranked = _bm25_score_docs(index, tokenized_query, allowed_indices=allowed, top_k=top_k)
+
+    results = []
+    for idx, score in ranked:
+        content = documents[idx]
+        if "......................." in content:
+            continue
+        results.append({
+            "content": content,
+            "score": float(score),
+            "source": "keyword"
+        })
+    return results
+
+
+def prewarm_bm25(vector_db_dir: str) -> bool:
+    """预热某个知识库的 BM25 索引（P1 优化：启动时/索引完成后调用，避免首个请求长尾）
+
+    在后台线程中调用，构建结果写入缓存；返回是否已成功构建可用索引。
+    """
+    try:
+        index, documents, _ = _get_or_build_bm25(vector_db_dir)
+        return index is not None and len(documents) > 0
+    except Exception as e:
+        logger.warning(f"bm25_prewarm_err, {vector_db_dir}, {e}")
+        return False
+
+
+def invalidate_bm25(vector_db_dir: str):
+    """主动使某个知识库的 BM25 缓存失效（P1 优化：索引写入完成后避免等 mtime 判定）"""
+    key = os.path.abspath(vector_db_dir)
+    with _bm25_cache_lock:
+        if key in _bm25_cache:
+            del _bm25_cache[key]
+            logger.info(f"bm25_cache_invalidated, {key}")
 
 
 def _rerank(query: str, documents: list[dict], llm_cfg: dict, top_k: int) -> list[dict]:
@@ -694,8 +1011,12 @@ def _rerank(query: str, documents: list[dict], llm_cfg: dict, top_k: int) -> lis
         headers["Authorization"] = f"Bearer {rerank_api_key}"
 
     try:
-        with httpx.Client(verify=False, timeout=httpx.Timeout(30.0)) as client:
-            resp = client.post(rerank_api_uri, json=payload, headers=headers)
+        client = get_http_client(
+            rerank_api_uri,
+            llm_cfg.get('rerank_model_name', 'rerank'),
+            timeout=30.0,
+        )
+        resp = client.post(rerank_api_uri, json=payload, headers=headers)
         resp.raise_for_status()
         data = resp.json()
     except Exception as e:

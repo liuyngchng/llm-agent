@@ -1,0 +1,11 @@
+gunicorn
+fastapi
+uvicorn
+concurrent-log-handler
+pydantic
+openai
+httpx
+chromadb
+jieba
+rank-bm25
+portalocker

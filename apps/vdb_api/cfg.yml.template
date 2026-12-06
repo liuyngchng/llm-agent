@@ -1,0 +1,45 @@
+# config.yaml，文件格式必须严格遵循 yaml 配置文件格式
+# 供 vdb_api（向量混合检索对外 API）使用
+# 部署时复制为 cfg.yml 并填写真实值
+
+sys:
+    name: VDB Hybrid Search API
+    auth: true
+
+auth:
+    # 对外 API Key 与可访问知识库的映射（Bearer 鉴权）
+    # kbs 填逻辑 kb 名（见下方 vdb.kbs）；"*" 表示允许访问全部知识库
+    api_keys:
+        - key: sk-vdb-api-demo-key
+          kbs: ["*"]
+
+api:
+    # embedding 服务（dense 向量检索硬依赖）
+    embedding_api_uri: https://dashscope.aliyuncs.com/compatible-mode/v1
+    embedding_api_key: sk-xxxx
+    embedding_model_name: text-embedding-v3
+
+    # rerank 服务（可选；配置 uri + model_name 后，请求中 rerank=true 才生效）
+    # rerank_api_uri: http://127.0.0.1:19000/rerank
+    # rerank_api_key: sk-xxxx
+    # rerank_model_name: bge-reranker-v2-m3
+
+    # 检索默认值
+    default_top_k: 3
+    default_score_threshold: 0.1
+    max_top_k: 50
+
+    # 是否脱敏结果元数据里的 source（去掉服务器绝对路径，只保留文件名）
+    sanitize_source: true
+
+    # 每个 API Key 每分钟最大请求数；0 表示不限流（仅进程内有效）
+    rate_limit_per_minute: 0
+
+vdb:
+    # 知识库根目录
+    root: ./vdb
+
+    # 逻辑知识库名 -> 相对 root 的子目录
+    # 调用方只传 kb 名，服务端映射为物理目录；禁止直接暴露路径
+    kbs:
+        my_kb: vdb_idx_1_1
