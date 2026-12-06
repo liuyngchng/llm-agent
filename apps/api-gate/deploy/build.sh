@@ -104,50 +104,6 @@ do_docker() {
     docker images | grep "${IMAGE}" --color=always || true
 }
 
-# ---- Step: export Docker image to tar + tar.gz ----
-do_export() {
-    EXPORT_TS="$(date +%Y%m%d%H%M%S)"
-
-    local TAR_FILE="${TAR_BASENAME}.${EXPORT_TS}.tar"
-    local TAR_GZ_FILE="${TAR_FILE}.gz"
-
-    echo "=== [export] 清理历史 docker image 导出文件 ==="
-    # 删除历史保存的 tar.gz 与 tar（含旧 timestamp），避免残留
-    find . -maxdepth 1 -type f -name "${TAR_BASENAME}.*.tar.gz" -delete -print || true
-    find . -maxdepth 1 -type f -name "${TAR_BASENAME}.*.tar" -delete -print || true
-
-    echo ""
-    echo "=== [export] docker save ${IMAGE} -> ${TAR_FILE} ==="
-    docker save "${IMAGE}" -o "${TAR_FILE}"
-
-    echo "  Exported: ${TAR_FILE}"
-    ls -lh "${TAR_FILE}"
-
-    echo ""
-    echo "=== [export] 生成 tar.gz ==="
-    gzip -f "${TAR_FILE}"
-
-    echo "  Compressed: ${TAR_GZ_FILE}"
-    ls -lh "${TAR_GZ_FILE}"
-}
-
-# ---- Step: 打包部署配置（server 部署必需，不含 build.sh/Dockerfile） ----
-do_deploy_pkg() {
-    local DEPLOY_BASENAME="${APP}-deploy-config.${VERSION}"
-    local DEPLOY_FILE="${DEPLOY_BASENAME}.${EXPORT_TS}.tar.gz"
-
-    echo "=== [build-pkg] 清理历史部署包 (${APP}-deploy-config.*.tar.gz) ==="
-    find . -maxdepth 1 -type f -name "${APP}-deploy-config.*.tar.gz" -delete -print || true
-
-    echo "=== [build-pkg] tar -czf -> ${DEPLOY_FILE} ==="
-    tar -czf "${DEPLOY_FILE}" \
-        deploy/deploy.sh \
-        deploy/deploy-host.sh \
-        deploy/test.sh \
-        cfg.yml.template
-    ls -lh "${DEPLOY_FILE}"
-}
-
 # ---- Main ----
 echo "============================================"
 echo "  ${APP} — Build"
@@ -160,16 +116,13 @@ case "${MODE}" in
         do_clean
         do_binaries
         do_docker
-        do_export
-        do_deploy_pkg
         echo ""
         echo "============================================"
         echo "  Done."
         echo "    ELF    : ./${BIN_LINUX}"
         echo "    EXE    : ./${BIN_WIN}"
         echo "    Image  : ${IMAGE}"
-        echo "    Archive: ./${TAR_BASENAME}.<timestamp>.tar.gz"
-        echo "    部署包 : ./${APP}-deploy-config.${VERSION}.<timestamp>.tar.gz"
+        echo "  交付（导出镜像 + 部署包）: ./deploy/delivery.sh"
         echo "  Run './deploy/deploy.sh' to deploy."
         echo "============================================"
         ;;

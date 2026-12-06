@@ -21,9 +21,55 @@ CONTAINER="${APP}"
 HOST_CFG_DIR="${PROJECT_DIR}"
 HOST_LOGS_DIR="${PROJECT_DIR}/logs"
 
-# 自定义 llm_net 子网（避开 Docker 默认 172.* 段；可用环境变量覆盖，如 LLM_NET_SUBNET=11.235.0.0/16）
-LLM_NET_SUBNET="${LLM_NET_SUBNET:-11.234.0.0/16}"
-LLM_NET_GATEWAY="${LLM_NET_GATEWAY:-11.234.0.1}"
+# 自定义 llm_net 子网（可选）。
+#   默认不指定 IP 段，由 Docker 自动分配（172.*）。
+#   可通过环境变量 LLM_NET_SUBNET / LLM_NET_GATEWAY，或命令行参数 --subnet= / --gateway= 覆盖。
+#   例：./deploy/deploy.sh --subnet=11.234.0.0/16 --gateway=11.234.0.1
+LLM_NET_SUBNET="${LLM_NET_SUBNET:-}"
+LLM_NET_GATEWAY="${LLM_NET_GATEWAY:-}"
+
+usage() {
+  cat <<'EOF'
+用法: ./deploy/deploy.sh [--subnet=<网段>] [--gateway=<网关>]
+
+说明:
+  部署 api-gate 容器到 llm_net 网桥。
+  网段默认由 Docker 自动分配（172.*）；如需固定网段，用 --subnet 指定。
+
+参数（均可选）:
+  --subnet=<网段>      llm_net 网桥子网，如 11.234.0.0/16
+  --gateway=<网关>     llm_net 网桥网关，配合 --subnet 使用
+  -h | --help          显示本帮助并退出
+
+也支持环境变量:
+  LLM_NET_SUBNET=11.234.0.0/16 LLM_NET_GATEWAY=11.234.0.1 ./deploy/deploy.sh
+
+示例:
+  ./deploy/deploy.sh
+  ./deploy/deploy.sh --subnet=11.234.0.0/16 --gateway=11.234.0.1
+EOF
+}
+
+# 从命令行参数中抽取 --subnet / --gateway，其余参数忽略（本脚本原本不接受位置参数）。
+PARSED_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --subnet=*)  LLM_NET_SUBNET="${1#*=}" ;;
+    --gateway=*) LLM_NET_GATEWAY="${1#*=}" ;;
+    --subnet)    LLM_NET_SUBNET="${2:-}"; shift ;;
+    --gateway)   LLM_NET_GATEWAY="${2:-}"; shift ;;
+    -h|--help|help) usage; exit 0 ;;
+    *)           PARSED_ARGS+=("$1") ;;
+  esac
+  shift
+done
+set -- "${PARSED_ARGS[@]}"
+
+# gateway 依赖 subnet；只传 gateway 不传 subnet 时 Docker 会报错，这里提前拦截。
+if [[ -z "$LLM_NET_SUBNET" && -n "$LLM_NET_GATEWAY" ]]; then
+  echo "错误：指定了 --gateway 但未指定 --subnet，请同时提供 --subnet=..."
+  exit 1
+fi
 
 echo "============================================"
 echo "  ${APP} — Deploy"
@@ -57,20 +103,29 @@ docker stop  "${CONTAINER}" 2>/dev/null || true
 docker rm -f "${CONTAINER}" 2>/dev/null || true
 
 echo "=== [deploy] 创建 docker 网络 ==="
+CREATE_ARGS=(--driver bridge)
+if [[ -n "$LLM_NET_SUBNET" ]]; then
+  CREATE_ARGS+=(--subnet="$LLM_NET_SUBNET")
+  [[ -n "$LLM_NET_GATEWAY" ]] && CREATE_ARGS+=(--gateway="$LLM_NET_GATEWAY")
+fi
+
 if docker network inspect llm_net >/dev/null 2>&1; then
-    # 检查已有网桥 subnet 是否与期望一致，避免旧网桥（默认 172.x）被复用
-    current_subnet=$(docker network inspect llm_net --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null)
-    if [ "$current_subnet" != "$LLM_NET_SUBNET" ]; then
-        echo "错误：检测到 llm_net 网桥 subnet 为 $current_subnet，需要重建为 $LLM_NET_SUBNET"
-        echo "请先 docker rm -f 相关容器，然后 docker network rm llm_net，再重新部署"
-        exit 1
+    # 仅当显式指定 subnet 时才校验既有网段是否一致；未指定时直接复用既有网桥。
+    if [[ -n "$LLM_NET_SUBNET" ]]; then
+        current_subnet=$(docker network inspect llm_net --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}' 2>/dev/null)
+        if [ "$current_subnet" != "$LLM_NET_SUBNET" ]; then
+            echo "错误：检测到 llm_net 网桥 subnet 为 $current_subnet，需要重建为 $LLM_NET_SUBNET"
+            echo "请先 docker rm -f 相关容器，然后 docker network rm llm_net，再重新部署"
+            exit 1
+        fi
     fi
 else
-    docker network create \
-      --driver bridge \
-      --subnet="$LLM_NET_SUBNET" \
-      --gateway="$LLM_NET_GATEWAY" \
-      llm_net
+    if [[ -n "$LLM_NET_SUBNET" ]]; then
+        echo "创建 llm_net 网桥 (driver=bridge, subnet=$LLM_NET_SUBNET)"
+    else
+        echo "创建 llm_net 网桥 (driver=bridge, 使用 Docker 默认网段)"
+    fi
+    docker network create "${CREATE_ARGS[@]}" llm_net
 fi
 
 echo "=== [deploy] 启动容器 ==="

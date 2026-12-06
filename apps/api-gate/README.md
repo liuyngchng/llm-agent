@@ -38,12 +38,24 @@ api_adapter_windows_amd64.exe
 # Build binaries + Docker image (image: llm_api_adapter_g:1.1)
 ./deploy/build.sh
 
+# Deliver: export image archive + package deploy files (for offline distribution)
+./deploy/delivery.sh
+
 # Deploy container only (no rebuild, uses existing image)
 ./deploy/deploy.sh
 
 # One-shot build + deploy
 ./deploy/build.sh run
 ```
+
+`deploy.sh` 会自动创建（或复用）共享网桥 `llm_net`，**默认网段由 Docker 自动分配**（172.x）。如需固定网段，用命令行参数或环境变量（各服务需保持同一网段）：
+
+```bash
+./deploy/deploy.sh --subnet=11.234.0.0/16 --gateway=11.234.0.1
+# 或：LLM_NET_SUBNET=11.234.0.0/16 LLM_NET_GATEWAY=11.234.0.1 ./deploy/deploy.sh
+```
+
+查看完整用法：`./deploy/deploy.sh --help`。
 
 ### 3. Test
 
@@ -116,6 +128,7 @@ api:
 | Script | Purpose |
 |---|---|
 | `deploy/build.sh [all\|bin\|run]` | Build Go binaries + Docker image; `run` also deploys |
+| `deploy/delivery.sh` | Export Docker image archive + package deploy files (offline distribution) |
 | `deploy/build.bat` | Windows build (binaries only) |
 | `deploy/deploy.sh` | Deploy Docker container from existing image (no build) |
 | `deploy/test.sh [host:port]` | Smoke-test all API endpoints |
