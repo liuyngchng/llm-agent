@@ -52,6 +52,7 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[FATAL] Failed to load configuration: %v\n", err)
+		pauseBeforeExit()
 		os.Exit(1)
 	}
 
@@ -59,6 +60,7 @@ func main() {
 	// This runs BEFORE log file setup so the result is printed to the console.
 	if err := checkUpstreamConnectivity(cfg.API.LLMAPIURI, cfg.API.LLMAPIKey, cfg.API.LLMModelName); err != nil {
 		fmt.Fprintf(os.Stderr, "[FATAL] Upstream connectivity check failed: %v\n", err)
+		pauseBeforeExit()
 		os.Exit(1)
 	}
 	fmt.Println("[OK] Upstream connectivity check passed.")
@@ -67,16 +69,17 @@ func main() {
 	logFile, err := setupLogFile(cfg.Sys.LogFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[FATAL] Failed to set up log file %s: %v\n", cfg.Sys.LogFile, err)
+		pauseBeforeExit()
 		os.Exit(1)
 	}
 	if logFile != nil {
 		defer logFile.Close()
-		setDefaultLogger(io.MultiWriter(logFile, os.Stderr))
+		setDefaultLogger(logFile)
 	} else {
 		setDefaultLogger(os.Stderr)
 	}
 
-	slog.Info("Starting api_adapter_go...")
+	logStartup("Starting api_adapter_go...")
 
 	llmAPIURI := cfg.API.LLMAPIURI
 	llmAPIKey := cfg.API.LLMAPIKey
@@ -88,8 +91,8 @@ func main() {
 		port = cliPort
 	}
 
-	slog.Info(fmt.Sprintf("Upstream URI: %s", llmAPIURI))
-	slog.Info(fmt.Sprintf("Model: %s", modelName))
+	logStartup(fmt.Sprintf("Upstream URI: %s", llmAPIURI))
+	logStartup(fmt.Sprintf("Model: %s", modelName))
 
 	// Build handler dependencies
 	msgHandler := handler.NewMessagesHandler(llmAPIURI, llmAPIKey, modelName)
@@ -146,13 +149,13 @@ func main() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		sig := <-sigCh
-		slog.Info(fmt.Sprintf("Received signal %v, shutting down...", sig))
+		logStartup(fmt.Sprintf("Received signal %v, shutting down...", sig))
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 
 		if err := server.Shutdown(ctx); err != nil {
-			slog.Error(fmt.Sprintf("Server shutdown error: %v", err))
+			logStartup(fmt.Sprintf("Server shutdown error: %v", err))
 		}
 	}()
 
@@ -172,13 +175,13 @@ func main() {
 		"      -H \"Content-Type: application/json\" \\\n"+
 		"      -d '{\"model\":\"%s\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"max_tokens\":50}'\n",
 		port, modelName)
-	slog.Info(curlMsg)
-	slog.Info(fmt.Sprintf("Listening on :%d, upstream=%s, model=%s", port, llmAPIURI, modelName))
+	logStartup(curlMsg)
+	logStartup(fmt.Sprintf("Listening on :%d, upstream=%s, model=%s", port, llmAPIURI, modelName))
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal("Server error: %v", err)
 	}
 
-	slog.Info("Server stopped")
+	logStartup("Server stopped")
 }
 
 // truncateStr truncates a string to maxLen characters for display.

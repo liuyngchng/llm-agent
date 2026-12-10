@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -190,8 +191,39 @@ func setDefaultLogger(w io.Writer) {
 	slog.SetDefault(newLogger(w))
 }
 
+// logStartup writes a startup/lifecycle message to both the console (stdout)
+// and the configured log file. Per-request logs intentionally go to the log
+// file only, keeping the console quiet after startup.
+func logStartup(msg string) {
+	fmt.Println(msg)
+	slog.Info(msg)
+}
+
 // fatal logs an error message and exits with code 1.
 func fatal(format string, args ...interface{}) {
 	slog.Error(fmt.Sprintf(format, args...))
+	pauseBeforeExit()
 	os.Exit(1)
+}
+
+// pauseBeforeExit waits for the user to press Enter before the process exits.
+// This keeps the console window open (especially on Windows, when the binary is
+// double-clicked) so a fatal error message is not lost when the window closes
+// immediately. It is a no-op when stdin is not an interactive terminal (e.g.
+// running as a service or with input redirected).
+func pauseBeforeExit() {
+	if !stdinIsTerminal() {
+		return
+	}
+	fmt.Print("\nPress Enter to exit...")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+}
+
+// stdinIsTerminal reports whether stdin is an interactive terminal.
+func stdinIsTerminal() bool {
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
 }
