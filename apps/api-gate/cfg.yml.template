@@ -15,9 +15,41 @@ api:
   #llm_api_uri: https://api.deepseek.com
   llm_api_uri: http://192.168.1.104:17001
 
-
   # OpenAI-compatible LLM API key
   llm_api_key: sk-123456
 
   # Default model name to use for upstream requests
   llm_model_name: deepseek-v4-pro
+
+# ---------------------------------------------------------------------------
+# Default LLM generation parameters (all optional — commented values are the
+# adapter built-in defaults).
+#
+# Every parameter here is a fallback: if the incoming Anthropic request
+# supplies the same parameter (temperature, max_tokens, top_p), the request
+# value wins.  OpenAI-only parameters (presence_penalty, frequency_penalty,
+# repetition_penalty) are not exposed by the Anthropic API and are injected
+# into every upstream call when set here.
+# ---------------------------------------------------------------------------
+generation:
+  # Sampling temperature (0.0 = greedy, higher = more random)
+  temperature: 0.7
+
+  # Maximum completion tokens per request
+  # max_tokens: 4096
+
+  # Nucleus sampling threshold — keep only the smallest set of tokens whose
+  # cumulative probability exceeds this value (1.0 disables top-p filtering).
+  # top_p: 1.0
+
+  # Presence penalty (-2.0 .. 2.0) — penalise new tokens that have already
+  # appeared in the text so far, encouraging the model to talk about new topics.
+  # presence_penalty: 0.0
+
+  # Frequency penalty (-2.0 .. 2.0) — penalise new tokens based on how many
+  # times they've appeared so far, discouraging verbatim repetition.
+  # frequency_penalty: 0.0
+
+  # Repetition penalty (> 1.0 penalises, < 1.0 encourages) — an alternative
+  # repetition control supported by some OpenAI-compatible backends.
+  # repetition_penalty: 1.0

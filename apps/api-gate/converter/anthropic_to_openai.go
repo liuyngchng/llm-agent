@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"api_adapter_go/config"
 )
 
 // ---------------------------------------------------------------------------
@@ -28,15 +30,15 @@ const AnthropicVersion = "2025-06-01"
 
 // AnthropicToOpenAIRequest converts an Anthropic Messages API request body
 // into an OpenAI Chat Completions request body.
-func AnthropicToOpenAIRequest(anthropicData map[string]interface{}, modelName string) (map[string]interface{}, error) {
+func AnthropicToOpenAIRequest(anthropicData map[string]interface{}, modelName string, gen config.GenerationConfig) (map[string]interface{}, error) {
 	systemPrompt, _ := anthropicData["system"]
 	anthropicMessages, _ := anthropicData["messages"].([]interface{})
 	maxTokens, _ := anthropicData["max_tokens"].(float64)
 	if maxTokens == 0 {
-		maxTokens = 4096
+		maxTokens = float64(gen.MaxTokensOrDefault())
 	}
-	// Default to 0.7 when not provided, matching Python adapter behavior.
-	temperature := 0.7
+	// Fall back to the configured default (0.7) when the request omits it.
+	temperature := gen.TemperatureOrDefault()
 	if val, ok := anthropicData["temperature"]; ok {
 		if t, ok := val.(float64); ok {
 			temperature = t
@@ -44,7 +46,11 @@ func AnthropicToOpenAIRequest(anthropicData map[string]interface{}, modelName st
 	}
 	stream, _ := anthropicData["stream"].(bool)
 	stopSequences, _ := anthropicData["stop_sequences"]
-	topP, _ := anthropicData["top_p"]
+	topP, hasTopP := anthropicData["top_p"]
+	if !hasTopP && gen.TopP != nil {
+		topP = *gen.TopP
+		hasTopP = true
+	}
 	anthropicTools, _ := anthropicData["tools"]
 	anthropicToolChoice, _ := anthropicData["tool_choice"]
 	userID := ""
@@ -67,8 +73,19 @@ func AnthropicToOpenAIRequest(anthropicData map[string]interface{}, modelName st
 	if stopSequences != nil {
 		openaiReq["stop"] = stopSequences
 	}
-	if topP != nil {
+	if hasTopP && topP != nil {
 		openaiReq["top_p"] = topP
+	}
+
+	// OpenAI-only tuning knobs that Anthropic clients cannot express directly.
+	if gen.PresencePenalty != nil {
+		openaiReq["presence_penalty"] = *gen.PresencePenalty
+	}
+	if gen.FrequencyPenalty != nil {
+		openaiReq["frequency_penalty"] = *gen.FrequencyPenalty
+	}
+	if gen.RepetitionPenalty != nil {
+		openaiReq["repetition_penalty"] = *gen.RepetitionPenalty
 	}
 
 	if tools := AnthropicToolsToOpenAI(anthropicTools); tools != nil {

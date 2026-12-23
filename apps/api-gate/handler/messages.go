@@ -10,26 +10,29 @@ import (
 	"net/http"
 	"time"
 
+	"api_adapter_go/config"
 	"api_adapter_go/converter"
 )
 
 // MessagesHandler holds dependencies for the /v1/messages endpoint.
 type MessagesHandler struct {
-	LLMAPIURI string
-	LLMAPIKey string
-	ModelName string
-	Client    *http.Client
+	LLMAPIURI  string
+	LLMAPIKey  string
+	ModelName  string
+	Generation config.GenerationConfig
+	Client     *http.Client
 }
 
 // NewMessagesHandler creates a MessagesHandler with a default HTTP client.
 // The client is configured to skip TLS verification and bypass system proxy,
 // matching the Python adapter's verify=False and proxies={} behavior for
 // internal/corporate upstream servers.
-func NewMessagesHandler(uri, key, model string) *MessagesHandler {
+func NewMessagesHandler(uri, key, model string, gen config.GenerationConfig) *MessagesHandler {
 	return &MessagesHandler{
-		LLMAPIURI: uri,
-		LLMAPIKey: key,
-		ModelName: model,
+		LLMAPIURI:  uri,
+		LLMAPIKey:  key,
+		ModelName:  model,
+		Generation: gen,
 		Client: &http.Client{
 			Timeout: 300 * time.Second,
 			Transport: &http.Transport{
@@ -78,7 +81,7 @@ func (h *MessagesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	anthropicModel := converter.AnthropicModel(data, h.ModelName)
 
 	// Convert request
-	openaiReq, err := converter.AnthropicToOpenAIRequest(data, h.ModelName)
+	openaiReq, err := converter.AnthropicToOpenAIRequest(data, h.ModelName, h.Generation)
 	if err != nil {
 		slog.Error(fmt.Sprintf("Failed to convert request: %v", err))
 		WriteError(w, http.StatusInternalServerError, "internal_error", "failed to convert request")

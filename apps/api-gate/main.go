@@ -95,7 +95,7 @@ func main() {
 	logStartup(fmt.Sprintf("Model: %s", modelName))
 
 	// Build handler dependencies
-	msgHandler := handler.NewMessagesHandler(llmAPIURI, llmAPIKey, modelName)
+	msgHandler := handler.NewMessagesHandler(llmAPIURI, llmAPIKey, modelName, cfg.Generation)
 	modelsHandler := &handler.ModelsHandler{ModelName: modelName}
 
 	// Set up routes using Go 1.22+ enhanced ServeMux patterns
