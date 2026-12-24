@@ -91,8 +91,7 @@ func main() {
 		port = cliPort
 	}
 
-	logStartup(fmt.Sprintf("Upstream URI: %s", llmAPIURI))
-	logStartup(fmt.Sprintf("Model: %s", modelName))
+	logConfig(cfg)
 
 	// Build handler dependencies
 	msgHandler := handler.NewMessagesHandler(llmAPIURI, llmAPIKey, modelName, cfg.Generation)
@@ -182,6 +181,66 @@ func main() {
 	}
 
 	logStartup("Server stopped")
+}
+
+// maskAPIKey masks an API key for display, keeping only the first 4 and last 4
+// characters. Short keys are fully masked.
+func maskAPIKey(key string) string {
+	const keep = 4
+	r := []rune(key)
+	if len(r) <= keep*2 {
+		return "****"
+	}
+	return string(r[:keep]) + "****" + string(r[len(r)-keep:])
+}
+
+// logConfig prints every parameter read from cfg.yml, grouped by section. The
+// API key is masked so it is never written to the console or log file in full.
+func logConfig(cfg *config.Config) {
+	logStartup("Configuration (from cfg.yml):")
+
+	logStartup("  [sys]")
+	logStartup(fmt.Sprintf("    name:     %s", cfg.Sys.Name))
+	logStartup(fmt.Sprintf("    port:     %d", cfg.Sys.Port))
+	logStartup(fmt.Sprintf("    log_file: %s", cfg.Sys.LogFile))
+
+	logStartup("  [api]")
+	logStartup(fmt.Sprintf("    llm_api_uri:    %s", cfg.API.LLMAPIURI))
+	logStartup(fmt.Sprintf("    llm_api_key:    %s", maskAPIKey(cfg.API.LLMAPIKey)))
+	logStartup(fmt.Sprintf("    llm_model_name: %s", cfg.API.LLMModelName))
+
+	logStartup("  [generation]")
+	gen := cfg.Generation
+	if gen.Temperature != nil {
+		logStartup(fmt.Sprintf("    temperature:       %v", *gen.Temperature))
+	} else {
+		logStartup("    temperature:       (unset)")
+	}
+	if gen.MaxTokens != nil {
+		logStartup(fmt.Sprintf("    max_tokens:        %d", *gen.MaxTokens))
+	} else {
+		logStartup("    max_tokens:        (unset)")
+	}
+	if gen.TopP != nil {
+		logStartup(fmt.Sprintf("    top_p:             %v", *gen.TopP))
+	} else {
+		logStartup("    top_p:             (unset)")
+	}
+	if gen.PresencePenalty != nil {
+		logStartup(fmt.Sprintf("    presence_penalty:  %v", *gen.PresencePenalty))
+	} else {
+		logStartup("    presence_penalty:  (unset)")
+	}
+	if gen.FrequencyPenalty != nil {
+		logStartup(fmt.Sprintf("    frequency_penalty: %v", *gen.FrequencyPenalty))
+	} else {
+		logStartup("    frequency_penalty: (unset)")
+	}
+	if gen.RepetitionPenalty != nil {
+		logStartup(fmt.Sprintf("    repetition_penalty: %v", *gen.RepetitionPenalty))
+	} else {
+		logStartup("    repetition_penalty: (unset)")
+	}
 }
 
 // truncateStr truncates a string to maxLen characters for display.
