@@ -1,4 +1,4 @@
-# api_adapter_go
+# api-gate
 
 OpenAI-to-Anthropic API protocol adapter written in Go. Accepts Anthropic Messages API requests and forwards them to an OpenAI-compatible upstream LLM API.
 
@@ -24,18 +24,18 @@ go run . [port]
 
 ```bash
 # Linux (amd64)
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o api_adapter_linux_amd64 .
-./api_adapter_linux_amd64
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o api-gate-linux-amd64 .
+./api-gate-linux-amd64
 
 # Windows (amd64)
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o api_adapter_windows_amd64.exe .
-api_adapter_windows_amd64.exe
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o api-gate-windows-amd64.exe .
+api-gate-windows-amd64.exe
 ```
 
 **Docker — build + deploy:**
 
 ```bash
-# Build binaries + Docker image (image: llm_api_adapter_g:1.1)
+# Build binaries + Docker image (image: api-gate:1.1)
 ./deploy/build.sh
 
 # Deliver: export image archive + package deploy files (for offline distribution)
@@ -71,20 +71,20 @@ When running via `./deploy/deploy.sh` or `./deploy/build.sh run`, the following 
 
 | Host directory | Container directory | Purpose |
 |---|---|---|
-| `apps/api_adapter_g/cfg/` | `/opt/app/cfg/` | Configuration (`cfg.yml`) |
-| `apps/api_adapter_g/logs/` | `/opt/app/logs/` | Application logs |
+| `apps/api-gate/cfg/` | `/opt/app/cfg/` | Configuration (`cfg.yml`) |
+| `apps/api-gate/logs/` | `/opt/app/logs/` | Application logs |
 
 On first deploy, create `cfg/cfg.yml` manually from `cfg.yml.template` and fill in real credentials before running deploy. The deploy script will refuse to start if this file is missing.
 
 ## Environment Variable
 
-Set `ADAPTER_CONFIG` to point to an alternative config file path:
+Set `API_GATE_CONFIG` to point to an alternative config file path:
 
 ```bash
-ADAPTER_CONFIG=/path/to/cfg.yml ./api_adapter_go
+API_GATE_CONFIG=/path/to/cfg.yml ./api-gate
 ```
 
-The Docker container already sets `ADAPTER_CONFIG=/opt/app/cfg/cfg.yml` — just edit `cfg/cfg.yml` on the host.
+The Docker container already sets `API_GATE_CONFIG=/opt/app/cfg/cfg.yml` — just edit `cfg/cfg.yml` on the host.
 
 ## Usage with Claude Code
 

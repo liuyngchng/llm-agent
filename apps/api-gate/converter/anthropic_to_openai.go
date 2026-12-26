@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"api_adapter_go/config"
+	"api-gate/config"
 )
 
 // ---------------------------------------------------------------------------

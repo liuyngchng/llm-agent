@@ -136,7 +136,7 @@ docker run -dit --name "${CONTAINER}" \
   -v "${HOST_LOGS_DIR}:/opt/app/logs" \
   -p ${PORT}:${PORT} \
   -e TZ=Asia/Shanghai \
-  -e ADAPTER_CONFIG=/opt/app/cfg.yml \
+  -e API_GATE_CONFIG=/opt/app/cfg.yml \
   "${IMAGE}"
 
 echo "容器 ${CONTAINER} 已启动"

@@ -1,4 +1,4 @@
-// Package config loads and provides YAML configuration for the API adapter.
+// Package config loads and provides YAML configuration for api-gate.
 package config
 
 import (
@@ -60,7 +60,7 @@ type GenerationConfig struct {
 	RepetitionPenalty *float64 `yaml:"repetition_penalty"`
 }
 
-// TemperatureOrDefault returns the configured temperature, or the adapter default.
+// TemperatureOrDefault returns the configured temperature, or the api-gate default.
 func (g GenerationConfig) TemperatureOrDefault() float64 {
 	if g.Temperature != nil {
 		return *g.Temperature
@@ -68,7 +68,7 @@ func (g GenerationConfig) TemperatureOrDefault() float64 {
 	return DefaultTemperature
 }
 
-// MaxTokensOrDefault returns the configured max_tokens, or the adapter default.
+// MaxTokensOrDefault returns the configured max_tokens, or the api-gate default.
 func (g GenerationConfig) MaxTokensOrDefault() int {
 	if g.MaxTokens != nil {
 		return *g.MaxTokens
@@ -78,10 +78,10 @@ func (g GenerationConfig) MaxTokensOrDefault() int {
 
 // Load reads and parses the YAML configuration file.
 // It looks for cfg.yml in the current directory or at the path
-// specified by the ADAPTER_CONFIG environment variable.
+// specified by the API_GATE_CONFIG environment variable.
 func Load() (*Config, error) {
 	path := "cfg.yml"
-	if envPath := os.Getenv("ADAPTER_CONFIG"); envPath != "" {
+	if envPath := os.Getenv("API_GATE_CONFIG"); envPath != "" {
 		path = envPath
 	}
 
@@ -94,7 +94,7 @@ func Load() (*Config, error) {
 					"    1. Copy the template:  cp cfg.yml.template cfg.yml\n"+
 					"    2. Edit cfg.yml with your upstream API credentials\n\n"+
 					"  Or set a custom config path:\n"+
-					"    ADAPTER_CONFIG=/path/to/cfg.yml ./api_adapter_g\n", path)
+					"    API_GATE_CONFIG=/path/to/cfg.yml ./api-gate\n", path)
 		}
 		return nil, fmt.Errorf("read config file %s: %w", path, err)
 	}

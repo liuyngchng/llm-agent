@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"api_adapter_go/converter"
+	"api-gate/converter"
 )
 
 // ModelsHandler handles Anthropic-format model listing endpoints.

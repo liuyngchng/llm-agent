@@ -1,4 +1,4 @@
-// api_adapter_go — An OpenAI-to-Anthropic protocol adapter written in Go.
+// api-gate — An OpenAI-to-Anthropic protocol adapter written in Go.
 //
 // It accepts Anthropic Messages API requests and forwards them to an
 // OpenAI-compatible upstream LLM API, converting both request and response
@@ -6,7 +6,7 @@
 //
 // Usage:
 //
-//	api_adapter_go [options]
+//	api-gate [options]
 //
 // See printUsage for the full set of options.
 package main
@@ -29,8 +29,8 @@ import (
 	"syscall"
 	"time"
 
-	"api_adapter_go/config"
-	"api_adapter_go/handler"
+	"api-gate/config"
+	"api-gate/handler"
 )
 
 const defaultPort = 16001
@@ -79,7 +79,7 @@ func main() {
 		setDefaultLogger(os.Stderr)
 	}
 
-	logStartup("Starting api_adapter_go...")
+	logStartup("Starting api-gate...")
 
 	llmAPIURI := cfg.API.LLMAPIURI
 	llmAPIKey := cfg.API.LLMAPIKey
@@ -255,38 +255,38 @@ func recoveryMiddleware(next http.Handler) http.Handler {
 
 // printUsage prints the help message to stdout.
 func printUsage() {
-	fmt.Print(`api_adapter_go — OpenAI-to-Anthropic API protocol adapter
+	fmt.Print(`api-gate — OpenAI-to-Anthropic API protocol adapter
 
 Usage:
-  api_adapter_go [options]
-  api_adapter_go [port]          (backward-compatible shorthand)
+  api-gate [options]
+  api-gate [port]          (backward-compatible shorthand)
 
 Options:
   -p, --port <port>  Listen on the given port (default: ` + strconv.Itoa(defaultPort) + `).
                      Can also be set via sys.port in cfg.yml.
                      The port can also be passed as a positional argument
-                     (e.g. "api_adapter_go 8080").
+                     (e.g. "api-gate 8080").
                      Priority: CLI flag > cfg.yml > built-in default.
 
   -h, --help         Show this help message and exit.
 
 Environment:
-  ADAPTER_CONFIG     Path to the YAML configuration file (default: cfg.yml).
+  API_GATE_CONFIG    Path to the YAML configuration file (default: cfg.yml).
 
 Examples:
   # Run on the default port (16001)
-  api_adapter_go
+  api-gate
 
   # Run on a custom port
-  api_adapter_go --port 8080
-  api_adapter_go -p 8080
-  api_adapter_go 8080
+  api-gate --port 8080
+  api-gate -p 8080
+  api-gate 8080
 
   # Use a custom config file
-  ADAPTER_CONFIG=/path/to/cfg.yml api_adapter_go
+  API_GATE_CONFIG=/path/to/cfg.yml api-gate
 
   # Show help
-  api_adapter_go --help
+  api-gate --help
 `)
 }
 

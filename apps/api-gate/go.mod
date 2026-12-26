@@ -1,4 +1,4 @@
-module api_adapter_go
+module api-gate
 
 go 1.24
 

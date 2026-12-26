@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"api_adapter_go/config"
-	"api_adapter_go/converter"
+	"api-gate/config"
+	"api-gate/converter"
 )
 
 // MessagesHandler holds dependencies for the /v1/messages endpoint.
