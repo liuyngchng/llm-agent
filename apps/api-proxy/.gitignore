@@ -1,6 +1,0 @@
-# Log files
-logs/
-
-# Build artifacts
-api-proxy-linux-amd64
-api-proxy-windows-amd64.exe
